@@ -1,0 +1,9 @@
+name = "crychic-push"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+routes = [{ pattern = "push.crychic.moe", custom_domain = true }]
+
+[[kv_namespaces]]
+binding = "TOKENS"
+# The id printed by `wrangler kv namespace create TOKENS`.
+id = "00000000000000000000000000000000"
