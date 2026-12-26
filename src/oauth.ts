@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Crychic Contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { signJwt } from "./jwt";
 import type { Env } from "./env";
 
 export interface ServiceAccount {
@@ -28,7 +29,7 @@ export async function accessToken(env: Env, account: ServiceAccount): Promise<st
     return cached;
   }
 
-  const assertion = await signJwt(account, {
+  const assertion = await signJwt(await signingKey(account), {
     iss: account.client_email,
     scope: SCOPE,
     aud: TOKEN_URL,
@@ -54,24 +55,14 @@ export async function forgetAccessToken(env: Env): Promise<void> {
   await env.TOKENS.delete(TOKEN_KEY);
 }
 
-function base64url(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-async function signJwt(account: ServiceAccount, claims: object): Promise<string> {
+async function signingKey(account: ServiceAccount): Promise<CryptoKey> {
   const pem = account.private_key.replace(/-----[^-]+-----|\s/g, "");
   const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
-  const key = await crypto.subtle.importKey(
+  return crypto.subtle.importKey(
     "pkcs8",
     der,
     { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
     false,
     ["sign"],
   );
-  const encode = (value: object) => base64url(new TextEncoder().encode(JSON.stringify(value)));
-  const input = `${encode({ alg: "RS256", typ: "JWT" })}.${encode(claims)}`;
-  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(input));
-  return `${input}.${base64url(new Uint8Array(signature))}`;
 }

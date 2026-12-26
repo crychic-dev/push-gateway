@@ -7,6 +7,7 @@
 
 import { parseEndpoint } from "./endpoint";
 import type { Env } from "./env";
+import { authorization, sendWebPush } from "./webpush";
 import { send } from "./fcm";
 import { accessToken, type ServiceAccount } from "./oauth";
 
@@ -31,8 +32,10 @@ export async function notify(request: Request, env: Env, host: string): Promise<
   const { devices, ...rest } = notification;
   const message = JSON.stringify({ notification: rest });
   const urgent = rest.prio !== "low" && typeof rest.event_id === "string";
-  const account: ServiceAccount = JSON.parse(env.FCM_SERVICE_ACCOUNT);
-  const access = await accessToken(env, account);
+  let account: ServiceAccount | undefined;
+  let access: Promise<string> | undefined;
+  let vapid: Promise<string> | undefined;
+  const webMessage = JSON.stringify({ notification: { room_id: rest.room_id, event_id: rest.event_id } });
 
   const rejected: string[] = [];
   let retry = false;
@@ -47,7 +50,22 @@ export async function notify(request: Request, env: Env, host: string): Promise<
           rejected.push(pushkey);
           return;
         }
-        const outcome = await send(env, account.project_id, access, target, message, urgent);
+        let outcome;
+        try {
+          if ("registration" in target) {
+            if (!env.FCM_SERVICE_ACCOUNT) throw new Error("missing FCM service account");
+            account ??= JSON.parse(env.FCM_SERVICE_ACCOUNT) as ServiceAccount;
+            access ??= accessToken(env, account);
+            outcome = await send(env, account.project_id, await access, target, message, urgent);
+          } else {
+            if (!env.VAPID_PRIVATE_JWK) throw new Error("missing VAPID key");
+            vapid ??= authorization(env.VAPID_PRIVATE_JWK, host);
+            outcome = await sendWebPush(await vapid, target.token, webMessage, urgent);
+          }
+        } catch {
+          retry = true;
+          return;
+        }
         if (outcome === "gone") rejected.push(pushkey);
         if (outcome === "retry") retry = true;
       }),
