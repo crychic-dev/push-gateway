@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Crychic Contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // An endpoint is https://<host>/fcm/<registration>/<fcm token>: the app's
 // registration token, which the nsgo runtime routes messages by, and the
 // device's FCM token.
