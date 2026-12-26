@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Crychic Contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ENDPOINT, event, FCM_TOKEN, HOST, mockUpstream, notify, NOTIFY, call } from "./helpers";
 

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Crychic Contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import type { Target } from "./endpoint";
 import type { Env } from "./env";
 import { forgetAccessToken } from "./oauth";

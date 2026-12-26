@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Crychic Contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Handles POST /_matrix/push/v1/notify. Each message carries the Matrix
 // notification as UnifiedPush gateways forward it, so the app handles it as it
 // handles UnifiedPush messages.
