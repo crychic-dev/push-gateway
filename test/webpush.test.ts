@@ -29,6 +29,8 @@ it("signs for FCM and sends only the Matrix target without OAuth", async () => {
   expect(fetch).toHaveBeenCalledTimes(1);
   const [url, init] = fetch.mock.calls[0];
   expect(url).toBe(upstream);
+  // Let workerd validate the options that the fetch mock bypasses.
+  expect(new Request(url, init).redirect).toBe("error");
   expect(init?.method).toBe("POST");
   const headers = new Headers(init?.headers);
   expect(headers.get("urgency")).toBe("high");

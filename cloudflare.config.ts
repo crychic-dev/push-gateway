@@ -7,6 +7,7 @@ export default defineConfig({
   worker: {
     name: "crychic-push",
     compatibilityDate: "2026-12-01",
+    compatibilityFlags: ["fetch_redirect_error"],
     entrypoint: "src/index.ts",
     domains: ["push.crychic.moe"],
     env: {
