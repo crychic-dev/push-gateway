@@ -9,6 +9,11 @@ export default defineConfig({
     compatibilityDate: "2026-12-01",
     compatibilityFlags: ["fetch_redirect_error"],
     entrypoint: "src/index.ts",
+    observability: {
+      enabled: true,
+      logs: { enabled: true, headSamplingRate: 1, invocationLogs: false },
+      traces: { enabled: false },
+    },
     domains: ["push.crychic.moe"],
   },
 });

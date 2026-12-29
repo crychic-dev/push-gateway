@@ -3,4 +3,5 @@
 
 export interface Env {
   VAPID_PRIVATE_JWK?: string;
+  PUSHKEY_HMAC_SECRET?: string;
 }

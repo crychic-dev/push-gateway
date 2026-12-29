@@ -138,6 +138,7 @@ it("summarizes mixed upstream results without logging push data", async () => {
   expect(log).toHaveBeenCalledWith({
     message: "matrix_push", status: 503, duration_ms: expect.any(Number),
     devices: 6, other_app_ids: 1, rejected: 0, priority: "high", invalid: 1, targets: 4,
+    receipts_enabled: false, verified: 0, unverified: 4,
     sent: 1, gone: 1, dropped: 0, retry: 1, transport_errors: 1, auth_error: false,
     upstream: { 201: 1, 410: 1, 429: 1 },
   });
@@ -150,4 +151,65 @@ it("reports invalid requests and missing VAPID configuration without logging the
   expect(log.mock.calls[0]).toEqual([{ message: "matrix_push", status: 400, duration_ms: expect.any(Number) }]);
   expect(log.mock.calls[1][0]).toMatchObject({ status: 503, auth_error: true, targets: 1, upstream: {} });
   expect(JSON.stringify(log.mock.calls)).not.toContain(TOKEN);
+});
+
+const receiptField = "moe.crychic.push_receipt";
+const receipt = "v1.12K1JctgefosNbdHWRbBGKSC1CIKnE2Pj8_5fL65BQE.aIpXvk7OjvY1sN6ehHxUT7WTv8LTe-_6uSrllS9yeWo";
+const android = { app_id: "moe.crychic.android", pushkey: ENDPOINT };
+
+it("upgrades a subscription through delivery alone, including a count-only first push", async () => {
+  const { bindings } = await keys();
+  const env = { ...bindings, PUSHKEY_HMAC_SECRET: "test".repeat(8) };
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 201 }));
+  const first = { counts: { unread: 0 }, devices: [android] };
+  const response = await worker.fetch(post(JSON.stringify({ notification: first })), env);
+  expect(await response.json()).toEqual({ rejected: [] });
+  const payload = (i: number) => JSON.parse(new TextDecoder().decode(fetch.mock.calls[i][1]?.body as Uint8Array));
+  expect(payload(0)).toEqual({ notification: {}, [receiptField]: receipt });
+  expect(log.mock.calls[0][0]).toMatchObject({ verified: 0, unverified: 1, receipts_enabled: true });
+
+  const upgraded = { ...android, data: { [receiptField]: payload(0)[receiptField] } };
+  const alias = { ...android, pushkey: decodeURIComponent(ENDPOINT) };
+  for (const devices of [[alias, upgraded], [upgraded, alias]]) {
+    const notification = { ...event, devices };
+    expect((await worker.fetch(post(JSON.stringify({ notification })), env)).status).toBe(200);
+    expect(log.mock.lastCall?.[0]).toMatchObject({ targets: 1, verified: 1, unverified: 0 });
+  }
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(payload(1)).toEqual({ notification: { room_id: event.room_id, event_id: event.event_id } });
+  expect(JSON.stringify(log.mock.calls)).not.toContain(receipt);
+});
+
+it("isolates receipts by subscription, app and key, and renews stale receipts without rejecting", async () => {
+  const { bindings } = await keys();
+  const env = { ...bindings, PUSHKEY_HMAC_SECRET: "test".repeat(8) };
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 201 }));
+  const device = { ...android, data: { [receiptField]: receipt } };
+  const notify = (devices: unknown[], config = env) => worker.fetch(post(JSON.stringify({ notification: { ...event, devices } })), config);
+  const other = { ...device, pushkey: ENDPOINT + "2" };
+  expect(await (await notify([device, other])).json()).toEqual({ rejected: [] });
+  expect(log.mock.lastCall?.[0]).toMatchObject({ verified: 1, unverified: 1 });
+  expect(fetch.mock.calls).toHaveLength(2);
+  for (const [url, init] of fetch.mock.calls) {
+    const issued = JSON.parse(new TextDecoder().decode(init?.body as Uint8Array))[receiptField];
+    if (url === upstream) expect(issued).toBeUndefined();
+    else expect(issued).toMatch(/^v1./);
+    expect(issued).not.toBe(receipt);
+  }
+  for (const invalid of [null, {}, receipt.slice(1), receipt.slice(0, -1) + "a", "中".repeat(receipt.length)]) {
+    expect(await (await notify([{ ...android, data: { [receiptField]: invalid } }])).json()).toEqual({ rejected: [] });
+    expect(log.mock.lastCall?.[0]).toMatchObject({ verified: 0, unverified: 1 });
+  }
+  await notify([{ ...device, app_id: "other.app" }]);
+  expect(log.mock.lastCall?.[0]).toMatchObject({ verified: 0, unverified: 1 });
+  expect(JSON.parse(new TextDecoder().decode(fetch.mock.lastCall?.[1]?.body as Uint8Array))[receiptField]).toBeUndefined();
+  await notify([device], { ...bindings, PUSHKEY_HMAC_SECRET: "next".repeat(8) });
+  expect(log.mock.lastCall?.[0]).toMatchObject({ verified: 0, unverified: 1 });
+  const renewed = JSON.parse(new TextDecoder().decode(fetch.mock.lastCall?.[1]?.body as Uint8Array))[receiptField];
+  expect(renewed).toMatch(/^v1./);
+  expect(renewed).not.toBe(receipt);
+  await notify([device], { ...bindings, PUSHKEY_HMAC_SECRET: "short" });
+  expect(log.mock.lastCall?.[0]).toMatchObject({ receipts_enabled: false, verified: 0, unverified: 1 });
 });

@@ -6,14 +6,15 @@ const MAX_DEVICES = 20;
 const MAX_APP_ID_CHARS = 64;
 const MAX_MATRIX_ID_BYTES = 255;
 
-interface Device {
+export interface Device {
   app_id: string;
   pushkey: string;
+  data?: Record<string, unknown>;
 }
 
 interface Notification {
   devices: Device[];
-  message: string;
+  target: { room_id?: string; event_id?: string };
   urgent: boolean;
 }
 
@@ -26,7 +27,7 @@ function isDevice(value: unknown): value is Device {
     value.app_id.length <= MAX_APP_ID_CHARS && typeof value.pushkey === "string";
 }
 
-function isID(value: unknown, sigil: string): boolean {
+function isID(value: unknown, sigil: string): value is string {
   return typeof value === "string" && value.startsWith(sigil) && value.length > 1 &&
     new TextEncoder().encode(value).length <= MAX_MATRIX_ID_BYTES;
 }
@@ -65,11 +66,12 @@ export async function readNotification(request: Request): Promise<Notification |
   if (prio !== undefined && prio !== "low" && prio !== "high") return new Response("invalid priority", { status: 400 });
 
   const event = room_id !== undefined || event_id !== undefined;
+  let target: Notification["target"] = {};
   if (event) {
     if (!isID(room_id, "!") || !isID(event_id, "$")) return new Response("invalid target", { status: 400 });
+    target = { room_id, event_id };
   } else if (!isObject(counts) || !isCount(counts.unread) || !isCount(counts.missed_calls)) {
     return new Response("invalid counts", { status: 400 });
   }
-  const message = JSON.stringify({ notification: { room_id, event_id } });
-  return { devices, message, urgent: event && prio !== "low" };
+  return { devices, target, urgent: event && prio !== "low" };
 }
