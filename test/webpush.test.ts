@@ -1,28 +1,31 @@
 // Copyright (C) 2026 Crychic Contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { env } from "cloudflare:test";
 import { afterEach, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { base64urlDecode, ENDPOINT, event, FCM, FCM_TOKEN, HOST, NOTIFY, OAUTH, serviceAccount } from "./helpers";
+import { ENDPOINT, HOST, NOTIFY, TOKEN } from "./helpers";
 
-const endpoint = "https://" + HOST + "/webpush/" + encodeURIComponent(FCM_TOKEN);
-const upstream = "https://fcm.googleapis.com/fcm/send/" + FCM_TOKEN;
+const upstream = "https://fcm.googleapis.com/fcm/send/" + TOKEN;
+const event = { event_id: "$event", room_id: "!room:example.org", counts: { unread: 1 } };
+
+function base64urlDecode(text: string): Uint8Array {
+  return Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+}
 
 async function keys() {
   const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]) as CryptoKeyPair;
   const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
-  return { pair, bindings: { ...env, VAPID_PRIVATE_JWK: JSON.stringify(jwk) } };
+  return { pair, bindings: { VAPID_PRIVATE_JWK: JSON.stringify(jwk) } };
 }
 
-function request(endpoints = [endpoint], prio = "high") {
-  const notification = { ...event, prio, devices: endpoints.map((pushkey) => ({ pushkey })) };
+function request(endpoints = [ENDPOINT], prio = "high") {
+  const notification = { ...event, prio, devices: endpoints.map((pushkey) => ({ app_id: "moe.crychic.android", pushkey })) };
   return new Request(NOTIFY, { method: "POST", body: JSON.stringify({ notification }) });
 }
 
 afterEach(() => { vi.restoreAllMocks(); });
 
-it("signs for FCM and sends only the Matrix target without OAuth", async () => {
+it("signs for FCM and sends only the Matrix target", async () => {
   const { pair, bindings } = await keys();
   const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 201 }));
   expect(await (await worker.fetch(request(), bindings)).json()).toEqual({ rejected: [] });
@@ -50,37 +53,44 @@ it("signs for FCM and sends only the Matrix target without OAuth", async () => {
   });
 });
 
-it("can deliver old and new subscriptions in one request", async () => {
+it("rejects retired FCM endpoints while delivering Web Push in the same request", async () => {
   const { bindings } = await keys();
-  const { json } = await serviceAccount();
-  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
-    if (url === OAUTH) return Response.json({ access_token: "test", expires_in: 3600 });
-    if (url === FCM || url === upstream) return new Response(null, { status: 201 });
-    throw new Error("unexpected upstream");
-  });
-  const response = await worker.fetch(request([ENDPOINT, endpoint], "low"), { ...bindings, FCM_SERVICE_ACCOUNT: json });
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 201 }));
+  const legacy = "https://" + HOST + "/fcm/reg-1/" + encodeURIComponent(TOKEN);
+  const response = await worker.fetch(request([legacy, ENDPOINT], "low"), bindings);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ rejected: [legacy] });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][0]).toBe(upstream);
+  expect(new Headers(fetch.mock.calls[0][1]?.headers).get("urgency")).toBe("normal");
+});
+
+it("delivers count-only updates at normal priority", async () => {
+  const { bindings } = await keys();
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 201 }));
+  const notification = { counts: { unread: 0 }, devices: [{ app_id: "moe.crychic.android", pushkey: ENDPOINT }] };
+  const response = await worker.fetch(new Request(NOTIFY, { method: "POST", body: JSON.stringify({ notification }) }), bindings);
   expect(await response.json()).toEqual({ rejected: [] });
-  expect(fetch.mock.calls.map(([url]) => url)).toContain(FCM);
-  const web = fetch.mock.calls.find(([url]) => url === upstream)!;
-  expect(new Headers(web[1]?.headers).get("urgency")).toBe("normal");
+  expect(new Headers(fetch.mock.calls[0][1]?.headers).get("urgency")).toBe("normal");
 });
 
 it("rejects expired subscriptions and retries auth and service failures", async () => {
   const { bindings } = await keys();
   const fetch = vi.spyOn(globalThis, "fetch");
-  for (const status of [404, 410, 401, 403, 429, 503]) {
+  for (const status of [404, 410, 400, 413, 401, 403, 429, 503]) {
     fetch.mockResolvedValueOnce(new Response(null, { status }));
     const response = await worker.fetch(request(), bindings);
-    if (status === 404 || status === 410) expect(await response.json()).toEqual({ rejected: [endpoint] });
+    if (status === 404 || status === 410) expect(await response.json()).toEqual({ rejected: [ENDPOINT] });
+    else if (status === 400 || status === 413) expect(await response.json()).toEqual({ rejected: [] });
     else expect(response.status).toBe(503);
   }
-  expect((await worker.fetch(request(), env)).status).toBe(503);
+  expect((await worker.fetch(request(), {})).status).toBe(503);
 });
 
 it("rejects malformed paths before any upstream request", async () => {
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected request"));
-  const invalid = ["/webpush/", "/webpush/a/b", "/webpush/a%2Fb", "/webpush/%ZZ", "/fcm/reg/%ZZ", "/webpush/x?y"]
+  const invalid = ["/webpush/", "/webpush/a/b", "/webpush/a%2Fb", "/webpush/%ZZ", "/webpush/x?y"]
     .map((path) => "https://" + HOST + path);
-  expect(await (await worker.fetch(request(invalid), env)).json()).toEqual({ rejected: invalid });
+  expect(await (await worker.fetch(request(invalid), {})).json()).toEqual({ rejected: invalid });
   expect(fetch).not.toHaveBeenCalled();
 });

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Crychic Contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Matrix push gateway that delivers to Android through FCM.
+// Matrix push gateway that delivers to Android through FCM Web Push.
 
 import type { Env } from "./env";
 import { notify } from "./notify";

@@ -8,10 +8,8 @@ export function base64url(bytes: Uint8Array): string {
 }
 
 export async function signJwt(key: CryptoKey, claims: object): Promise<string> {
-  const ec = key.algorithm.name === "ECDSA";
   const encode = (value: object) => base64url(new TextEncoder().encode(JSON.stringify(value)));
-  const input = encode({ alg: ec ? "ES256" : "RS256", typ: "JWT" }) + "." + encode(claims);
-  const algorithm = ec ? { name: "ECDSA", hash: "SHA-256" } : "RSASSA-PKCS1-v1_5";
-  const signature = await crypto.subtle.sign(algorithm, key, new TextEncoder().encode(input));
+  const input = encode({ alg: "ES256", typ: "JWT" }) + "." + encode(claims);
+  const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(input));
   return input + "." + base64url(new Uint8Array(signature));
 }

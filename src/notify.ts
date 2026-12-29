@@ -8,8 +8,6 @@
 import { parseEndpoint } from "./endpoint";
 import type { Env } from "./env";
 import { authorization, sendWebPush } from "./webpush";
-import { send } from "./fcm";
-import { accessToken, type ServiceAccount } from "./oauth";
 
 const MAX_BODY = 16 * 1024;
 const MAX_DEVICES = 20;
@@ -29,13 +27,10 @@ export async function notify(request: Request, env: Env, host: string): Promise<
     return new Response("bad request", { status: 400 });
   }
 
-  const { devices, ...rest } = notification;
-  const message = JSON.stringify({ notification: rest });
-  const urgent = rest.prio !== "low" && typeof rest.event_id === "string";
-  let account: ServiceAccount | undefined;
-  let access: Promise<string> | undefined;
+  const { devices, room_id, event_id, prio } = notification;
+  const message = JSON.stringify({ notification: { room_id, event_id } });
+  const urgent = prio !== "low" && typeof event_id === "string";
   let vapid: Promise<string> | undefined;
-  const webMessage = JSON.stringify({ notification: { room_id: rest.room_id, event_id: rest.event_id } });
 
   const rejected: string[] = [];
   let retry = false;
@@ -45,29 +40,20 @@ export async function notify(request: Request, env: Env, host: string): Promise<
       list.slice(i, i + PARALLEL).map(async (device: any) => {
         const pushkey = device?.pushkey;
         if (typeof pushkey !== "string") return;
-        const target = parseEndpoint(pushkey, host);
-        if (!target) {
+        const token = parseEndpoint(pushkey, host);
+        if (!token) {
           rejected.push(pushkey);
           return;
         }
-        let outcome;
         try {
-          if ("registration" in target) {
-            if (!env.FCM_SERVICE_ACCOUNT) throw new Error("missing FCM service account");
-            account ??= JSON.parse(env.FCM_SERVICE_ACCOUNT) as ServiceAccount;
-            access ??= accessToken(env, account);
-            outcome = await send(env, account.project_id, await access, target, message, urgent);
-          } else {
-            if (!env.VAPID_PRIVATE_JWK) throw new Error("missing VAPID key");
-            vapid ??= authorization(env.VAPID_PRIVATE_JWK, host);
-            outcome = await sendWebPush(await vapid, target.token, webMessage, urgent);
-          }
+          if (!env.VAPID_PRIVATE_JWK) throw new Error("missing VAPID key");
+          vapid ??= authorization(env.VAPID_PRIVATE_JWK, host);
+          const outcome = await sendWebPush(await vapid, token, message, urgent);
+          if (outcome === "gone") rejected.push(pushkey);
+          if (outcome === "retry") retry = true;
         } catch {
           retry = true;
-          return;
         }
-        if (outcome === "gone") rejected.push(pushkey);
-        if (outcome === "retry") retry = true;
       }),
     );
   }

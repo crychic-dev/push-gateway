@@ -3,20 +3,20 @@
 
 import { describe, expect, it } from "vitest";
 import { parseEndpoint } from "../src/endpoint";
-import { ENDPOINT, FCM_TOKEN, HOST } from "./helpers";
+import { ENDPOINT, TOKEN, HOST } from "./helpers";
 
 describe("parseEndpoint", () => {
-  it("reads the registration and the FCM token", () => {
-    expect(parseEndpoint(ENDPOINT, HOST)).toEqual({ registration: "reg-1", token: FCM_TOKEN });
+  it("decodes the Web Push subscription token", () => {
+    expect(parseEndpoint(ENDPOINT, HOST)).toBe(TOKEN);
   });
 
-  it("refuses endpoints that are not this host's", () => {
+  it("refuses foreign, retired and invalid endpoints", () => {
     for (const pushkey of [
-      "https://other.example/fcm/reg/token",
-      `http://${HOST}/fcm/reg/token`,
+      "https://other.example/webpush/token",
+      `http://${HOST}/webpush/token`,
       `https://${HOST}/up/reg/token`,
-      `https://${HOST}/fcm/reg`,
-      `https://${HOST}/fcm/reg/token/extra`,
+      `https://${HOST}/fcm/reg/token`,
+      `https://${HOST}/webpush/token/extra`,
       "junk",
     ]) {
       expect(parseEndpoint(pushkey, HOST), pushkey).toBeNull();
