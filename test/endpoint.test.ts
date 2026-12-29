@@ -10,6 +10,13 @@ describe("parseEndpoint", () => {
     expect(parseEndpoint(ENDPOINT, HOST)).toBe(TOKEN);
   });
 
+  it("applies the Matrix 512-byte limit to the complete pushkey", () => {
+    const prefix = "https://" + HOST + "/webpush/";
+    const token = "x".repeat(512 - prefix.length);
+    expect(parseEndpoint(prefix + token, HOST)).toBe(token);
+    expect(parseEndpoint(prefix + token + "x", HOST)).toBeNull();
+  });
+
   it("refuses foreign, retired and invalid endpoints", () => {
     for (const pushkey of [
       "https://other.example/webpush/token",

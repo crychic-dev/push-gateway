@@ -3,7 +3,7 @@
 
 import { afterEach, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { ENDPOINT, HOST, NOTIFY, TOKEN } from "./helpers";
+import { ENDPOINT, HOST, post, TOKEN } from "./helpers";
 
 const upstream = "https://fcm.googleapis.com/fcm/send/" + TOKEN;
 const event = { event_id: "$event", room_id: "!room:example.org", counts: { unread: 1 } };
@@ -20,7 +20,7 @@ async function keys() {
 
 function request(endpoints = [ENDPOINT], prio = "high") {
   const notification = { ...event, prio, devices: endpoints.map((pushkey) => ({ app_id: "moe.crychic.android", pushkey })) };
-  return new Request(NOTIFY, { method: "POST", body: JSON.stringify({ notification }) });
+  return post(JSON.stringify({ notification }));
 }
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -69,7 +69,7 @@ it("delivers count-only updates at normal priority", async () => {
   const { bindings } = await keys();
   const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 201 }));
   const notification = { counts: { unread: 0 }, devices: [{ app_id: "moe.crychic.android", pushkey: ENDPOINT }] };
-  const response = await worker.fetch(new Request(NOTIFY, { method: "POST", body: JSON.stringify({ notification }) }), bindings);
+  const response = await worker.fetch(post(JSON.stringify({ notification })), bindings);
   expect(await response.json()).toEqual({ rejected: [] });
   expect(new Headers(fetch.mock.calls[0][1]?.headers).get("urgency")).toBe("normal");
 });
@@ -93,4 +93,31 @@ it("rejects malformed paths before any upstream request", async () => {
     .map((path) => "https://" + HOST + path);
   expect(await (await worker.fetch(request(invalid), {})).json()).toEqual({ rejected: invalid });
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it("sends once per subscription and rejects every spelling of an expired subscription", async () => {
+  const { bindings } = await keys();
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 410 }));
+  const alias = decodeURIComponent(ENDPOINT);
+  const response = await worker.fetch(request([ENDPOINT, alias, ENDPOINT]), bindings);
+  expect(await response.json()).toEqual({ rejected: [ENDPOINT, alias] });
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("validates the whole batch before delivery", async () => {
+  const { bindings } = await keys();
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 201 }));
+  const endpoints = Array.from({ length: 21 }, (_, index) => ENDPOINT + index);
+  expect((await worker.fetch(request(endpoints), bindings)).status).toBe(413);
+  const devices = [{ app_id: "moe.crychic.android", pushkey: ENDPOINT }, null];
+  expect((await worker.fetch(post(JSON.stringify({ notification: { ...event, devices } })), bindings)).status).toBe(400);
+  expect(fetch).not.toHaveBeenCalled();
+  expect((await worker.fetch(request(endpoints.slice(0, 20)), bindings)).status).toBe(200);
+  expect(fetch).toHaveBeenCalledTimes(20);
+});
+
+it("keeps subscriptions on transport failures", async () => {
+  const { bindings } = await keys();
+  vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("connection reset"));
+  expect((await worker.fetch(request(), bindings)).status).toBe(503);
 });
