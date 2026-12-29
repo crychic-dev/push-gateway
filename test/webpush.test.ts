@@ -121,3 +121,33 @@ it("keeps subscriptions on transport failures", async () => {
   vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("connection reset"));
   expect((await worker.fetch(request(), bindings)).status).toBe(503);
 });
+
+it("summarizes mixed upstream results without logging push data", async () => {
+  const { bindings } = await keys();
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response(null, { status: 201 }))
+    .mockResolvedValueOnce(new Response(null, { status: 410 }))
+    .mockResolvedValueOnce(new Response(null, { status: 429 }))
+    .mockRejectedValueOnce(new Error(ENDPOINT));
+  const devices = [ENDPOINT, ENDPOINT, ENDPOINT + "2", ENDPOINT + "3", ENDPOINT + "4", "invalid"]
+    .map((pushkey, index) => ({ app_id: index ? "moe.crychic.android" : "unknown-app", pushkey }));
+  const response = await worker.fetch(post(JSON.stringify({ notification: { ...event, devices } })), bindings);
+  expect(response.status).toBe(503);
+  expect(log).toHaveBeenCalledTimes(1);
+  expect(log).toHaveBeenCalledWith({
+    message: "matrix_push", status: 503, duration_ms: expect.any(Number),
+    devices: 6, other_app_ids: 1, rejected: 0, priority: "high", invalid: 1, targets: 4,
+    sent: 1, gone: 1, dropped: 0, retry: 1, transport_errors: 1, auth_error: false,
+    upstream: { 201: 1, 410: 1, 429: 1 },
+  });
+});
+
+it("reports invalid requests and missing VAPID configuration without logging their contents", async () => {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  await worker.fetch(post("malformed"), {});
+  await worker.fetch(request(), {});
+  expect(log.mock.calls[0]).toEqual([{ message: "matrix_push", status: 400, duration_ms: expect.any(Number) }]);
+  expect(log.mock.calls[1][0]).toMatchObject({ status: 503, auth_error: true, targets: 1, upstream: {} });
+  expect(JSON.stringify(log.mock.calls)).not.toContain(TOKEN);
+});

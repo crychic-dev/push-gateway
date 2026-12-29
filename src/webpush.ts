@@ -23,7 +23,7 @@ export async function authorization(privateJwk: string, host: string): Promise<s
   return "vapid t=" + token + ", k=" + base64url(new Uint8Array(raw as ArrayBuffer));
 }
 
-export async function sendWebPush(auth: string, token: string, message: string, urgent: boolean): Promise<Outcome> {
+export async function sendWebPush(auth: string, token: string, message: string, urgent: boolean): Promise<{ status: number; outcome: Outcome }> {
   const response = await fetch(ORIGIN + "/fcm/send/" + token, {
     method: "POST",
     redirect: "error",
@@ -38,6 +38,10 @@ export async function sendWebPush(auth: string, token: string, message: string, 
     },
     body: new TextEncoder().encode(message),
   });
+  return { status: response.status, outcome: classify(response) };
+}
+
+function classify(response: Response): Outcome {
   if (response.ok) return "sent";
   if (response.status === 404 || response.status === 410) return "gone";
   if (response.status === 400 || response.status === 413) return "dropped";
