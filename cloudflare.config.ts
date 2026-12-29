@@ -10,8 +10,8 @@ export default defineConfig({
     compatibilityFlags: ["fetch_redirect_error"],
     entrypoint: "src/index.ts",
     observability: {
-      enabled: true,
-      logs: { enabled: true, headSamplingRate: 1, invocationLogs: false },
+      enabled: false,
+      logs: { enabled: false, invocationLogs: false },
       traces: { enabled: false },
     },
     domains: ["push.crychic.moe"],
